@@ -345,6 +345,14 @@ func falseBool(desc string) schema.BoolAttribute {
 	}
 }
 
+// trueBool is an optional flag whose omission means true. The controller reads a
+// missing `enabled` as false, so the default has to be sent.
+func trueBool(desc string) schema.BoolAttribute {
+	return schema.BoolAttribute{
+		Optional: true, Computed: true, Default: booldefault.StaticBool(true), MarkdownDescription: desc,
+	}
+}
+
 // isLegacyObjectID reports a pre-migration 24-hex Mongo ObjectID. Natural-key
 // re-key fallbacks only run for these, so a same-named object recreated in
 // the UI after a delete isn't silently adopted.

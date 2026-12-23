@@ -12,6 +12,10 @@ Dated entries, newest first. Add yours under today's date in the PR that makes t
 
 - Destroying a `unifi_network_device` no longer sends an empty PUT when there is nothing to revert.
 
+### Fixed
+
+- `unifi_network_traffic_route`, `unifi_network_traffic_rule`, `unifi_network_static_route` and `unifi_network_port_forward` now create an enabled object when `enabled` is omitted, as documented. The provider left the field out of the request, and the controller treats a missing `enabled` as `false`. A config that omits `enabled` for an object that is disabled today will plan to enable it; set `enabled = false` to keep it off.
+
 ## 2026-11-27
 
 ### Added

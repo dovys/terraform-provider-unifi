@@ -125,11 +125,7 @@ func (r *trafficRuleResource) Schema(_ context.Context, _ resource.SchemaRequest
 				MarkdownDescription: "Controller object ID (`_id`). Import key.",
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
-			"enabled": schema.BoolAttribute{
-				Optional:            true,
-				Computed:            true,
-				MarkdownDescription: "Whether the rule is active. Defaults to `true`.",
-			},
+			"enabled": trueBool("Whether the rule is active. Defaults to `true`."),
 			"action": schema.StringAttribute{
 				Required:            true,
 				MarkdownDescription: "What to do with matched traffic: `BLOCK`, `ALLOW`, or `SPEED_LIMIT` (set `bandwidth_limit`).",
