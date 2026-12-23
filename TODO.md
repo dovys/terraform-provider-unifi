@@ -65,6 +65,7 @@ These writes ship but have not been confirmed on real hardware. Their schemas ca
 These mutate shared state or have an outward effect, so they wait for a W3 rig (see the W3 row in [`test/hil/README.md`](test/hil/README.md#rungs)).
 
 - `unifi_network_device`: adopt and forget via `/cmd/devmgr`, the config PUT, the `device.state` enum, and `port_overrides` writes, including the accepted `poe_mode` values.
+- `unifi_network_device.port_network_groups`: the `ethernet_overrides` write. Assign a spare gateway port to `WAN2`, confirm the plan is clean and the other entries are unchanged, then remove it and confirm the port is back on `LAN`. Needs a gateway whose WAN can drop.
 - `unifi_network_network`: create and update a real, non-inert network.
 - `unifi_network_wlan`: create and update an enabled SSID.
 - `unifi_network_settings`: write semantics.

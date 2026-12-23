@@ -49,6 +49,8 @@ A device's `port_overrides` is one array that the controller replaces on every w
 4. `PUT rest/device/<_id>` with the merged array and the owned scalars (`name`, LED settings, `mgmt_network_id`).
 5. Read the device again from `stat/device`.
 
+`port_network_groups` follows the same steps on the `ethernet_overrides` array, in the same PUT. Ports are matched to interfaces through the device's `port_table`, a port no longer in config goes back to `LAN` instead of being dropped, and the array is left out when no group changes. See [Gateway ports](devices-and-ports.md#gateway-ports-wan-or-lan).
+
 With no managed ports, the update is a `PUT` of the scalars only.
 
 Step 5 can briefly return pre-write values; [How writes work](devices-and-ports.md#how-writes-work) covers how the provider handles that, and [devices-and-ports.md](devices-and-ports.md) covers why ports are a map and how the VLAN fields interact.
