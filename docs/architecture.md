@@ -78,7 +78,7 @@ Write a custom collection only when the surface needs it:
 | Id taken from the object | `RoutingCollection` |
 | Non-REST verbs | `SettingCollection` (`get/setting`, `set/setting`) |
 | Replace-style document | `GlobalNetworkService` (mDNS), `PolicyCollection` (firewall policies) |
-| Array the controller replaces wholesale | device `port_overrides` in `devices.go` |
+| Array the controller replaces wholesale | device `port_overrides` in `devices.go`, `ethernet_overrides` in `device_network_groups.go` |
 
 Protect uses one `Collection[T]` over PATCH. Access and Console each have their own small core (see §4).
 
@@ -95,7 +95,7 @@ Read refreshes Computed fields, rewrites a configured value only when the contro
 | WAN network groups (data source) | v2 `/wan/networkgroups` | none |
 | WLAN, WLAN group | legacy `/rest/wlanconf`, `/rest/wlangroup` | legacy |
 | AP group | v2 `/apgroups` | v2 |
-| device | legacy `/stat/device` (also `data.unifi_network_device`) | adopt: `/cmd/devmgr`; config: sparse `PUT /rest/device/<id>`, `port_overrides` GET-merged |
+| device | legacy `/stat/device` (also `data.unifi_network_device`) | adopt: `/cmd/devmgr`; config: sparse `PUT /rest/device/<id>`, `port_overrides` and `ethernet_overrides` GET-merged |
 | port profile | legacy `/rest/portconf` | legacy |
 | firewall group, firewall rule | legacy `/rest/firewallgroup`, `/rest/firewallrule` | legacy |
 | firewall policy, firewall zone (data source) | v2 `/firewall-policies`, `/firewall/zone` | v2, replace-style: GET-merge-PUT |
@@ -173,7 +173,7 @@ Three writes are exceptions to sparse PUTs. Each GETs the live value, overlays t
 
 - v2 `global/config/network` (`unifi_network_mdns`) validates the whole document on PUT; `GlobalNetworkService` overlays the owned fields.
 - v2 `firewall-policies` (`unifi_network_firewall_policy`) replaces the whole DTO; `PolicyCollection` overlays the owned fields. An endpoint's match operands (`ips`, `network_ids`, `ip_group_id`, `port`, `port_group_id`) are owned outright, so an omitted operand is removed. `index` and the schedule are never written.
-- Device `port_overrides` is an array the controller replaces wholesale; the device collection overlays the owned entries.
+- Device `port_overrides` and `ethernet_overrides` are arrays the controller replaces wholesale; the device collection overlays the owned entries. `ethernet_overrides` is sent only when a port's group changes, and never shorter than the live array, which the controller refuses.
 
 ### Network v2
 

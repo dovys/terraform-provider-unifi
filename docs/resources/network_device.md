@@ -3,12 +3,12 @@
 page_title: "unifi_network_device Resource - unifi"
 subcategory: ""
 description: |-
-  A UniFi network device (access point, switch, or gateway) identified by MAC. The single resource adopts the device if it's pending, then manages its config (name, LED, management network, and per-port port_overrides) and exposes read-only telemetry. By default terraform destroy reverts the Terraform-managed port overrides and drops the device from state; set forget_on_destroy = true to instead forget (unadopt) the device. Adoption and config-write are HIL-unverified — see the provider TODO.
+  A UniFi network device (access point, switch, or gateway) identified by MAC. The single resource adopts the device if it's pending, then manages its config (name, LED, management network, per-port port_overrides, and which WAN or LAN a gateway port serves) and exposes read-only telemetry. By default terraform destroy reverts the Terraform-managed ports and drops the device from state; set forget_on_destroy = true to instead forget (unadopt) the device. Adoption and config-write are HIL-unverified — see the provider TODO.
 ---
 
 # unifi_network_device (Resource)
 
-A UniFi network device (access point, switch, or gateway) identified by MAC. The single resource adopts the device if it's pending, then manages its config (name, LED, management network, and per-port `port_overrides`) and exposes read-only telemetry. By default `terraform destroy` reverts the Terraform-managed port overrides and drops the device from state; set `forget_on_destroy = true` to instead forget (unadopt) the device. **Adoption and config-write are HIL-unverified — see the provider TODO.**
+A UniFi network device (access point, switch, or gateway) identified by MAC. The single resource adopts the device if it's pending, then manages its config (name, LED, management network, per-port `port_overrides`, and which WAN or LAN a gateway port serves) and exposes read-only telemetry. By default `terraform destroy` reverts the Terraform-managed ports and drops the device from state; set `forget_on_destroy = true` to instead forget (unadopt) the device. **Adoption and config-write are HIL-unverified — see the provider TODO.**
 
 
 
@@ -21,12 +21,13 @@ A UniFi network device (access point, switch, or gateway) identified by MAC. The
 
 ### Optional
 
-- `forget_on_destroy` (Boolean) When `true`, `terraform destroy` forgets (unadopts) the device instead of just reverting the managed port overrides. Defaults to `false`. Guard production devices with `prevent_destroy`.
+- `forget_on_destroy` (Boolean) When `true`, `terraform destroy` forgets (unadopts) the device instead of just reverting the managed ports. Defaults to `false`. Guard production devices with `prevent_destroy`.
 - `led_override` (String) Status-LED behavior: `on`, `off`, or `default` (follow the site setting).
 - `led_override_color` (String) LED color as a hex string (when the model supports a colored LED).
 - `led_override_color_brightness` (Number) LED brightness (0–100), when the model supports it.
 - `mgmt_network_id` (String) The device's **management VLAN** (`unifi_network_network` id). The device 802.1Q-tags its own control-plane traffic (inform, adoption) with this network's VLAN, so it reaches the controller and gets its IP on that subnet **regardless of the upstream switch port's untagged/native VLAN** — an AP on a port whose `native_network_id` is `iot` still lands on the management subnet. Distinct from `config_network` (the device's IP-addressing mode: dhcp/static), which this provider does not model.
 - `name` (String) Device display name.
+- `port_network_groups` (Map of String) Gateways only: the network group each port serves, keyed by physical port number. `{ "3" = "WAN2" }` makes port 3 the second WAN. Values are the controller's group names: `WAN` (primary), `WAN2` to `WAN9`, `LAN`, `LAN2` to `LAN8`, `MGMT`; the same name goes in `unifi_network_wan.network_group`. Ports not listed keep their group. Planning fails if the port doesn't exist, if another port already serves that WAN, or if no port would serve `WAN`. Removing a port, or destroying the resource, returns it to `LAN`, except the port serving `WAN` or the only remaining WAN, which is left alone with a warning. Import doesn't fill this in. HIL-unverified.
 - `port_overrides` (Attributes Map) Per-port configuration, keyed by physical port number (e.g. `"1"`). Terraform manages only the ports listed here: each is merged onto the controller's existing override (unmodeled keys are preserved), undeclared ports are left untouched, and removing a port reverts it to defaults. **On import, every port with a live override is captured** so `terraform plan -generate-config-out` reflects the switch — keep the ports you want to manage in config (dropping one reverts it, as does `terraform destroy`). (see [below for nested schema](#nestedatt--port_overrides))
 
 ### Read-Only

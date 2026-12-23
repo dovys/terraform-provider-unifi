@@ -13,9 +13,9 @@ import (
 // DevicesService is the devices group: UniFi hardware (APs, switches, gateways).
 // Reads come from the authoritative legacy /stat/device list (telemetry + the
 // full config document); config writes are a sparse PUT to /rest/device/<id>
-// (owned fields only; the controller shallow-merges, and the port_overrides
-// array is GET-merged since the controller replaces it wholesale); adopt/forget
-// go through /cmd/devmgr.
+// (owned fields only; the controller shallow-merges, and the port_overrides and
+// ethernet_overrides arrays are GET-merged since the controller replaces them
+// wholesale); adopt/forget go through /cmd/devmgr.
 // The adopt/forget verbs are HIL-unverified (no adoptable hardware on the recon
 // network) — see TODO.md.
 type DevicesService struct{ core *core }
@@ -122,6 +122,14 @@ type DeviceConfig struct {
 	LEDOverrideColorBrightness *int
 	MgmtNetworkID              string
 	PortOverrides              []PortOverride
+	PortNetworkGroups          map[int]string // gateway port number → network group
+}
+
+// Owned lists the ports Terraform manages this cycle (config ∪ prior state), per
+// array. An owned port the config no longer declares is reverted.
+type Owned struct {
+	PortOverrides     []int
+	PortNetworkGroups []int
 }
 
 // PortOverridesOf returns the device's port_overrides as the curated subset.
@@ -185,16 +193,19 @@ func (s DevicesService) GetByMAC(ctx context.Context, mac string) (*wire.Device,
 
 // UpdateConfig applies the owned config to a device. Scalar fields ride along as
 // a partial PUT to /rest/device/<id> (controller-merged top-level). port_overrides
-// is a single replace-semantics array, so it is rebuilt: ownedPortIdx is the set
-// of ports Terraform manages this cycle (config ∪ prior state); each existing
+// is a single replace-semantics array, so it is rebuilt: each existing
 // override keeps its unmodeled keys, declared ports are overlaid, and a
 // previously-managed port no longer declared is dropped (reverted). Undeclared,
 // never-managed ports are left exactly as the controller has them. The existing
 // overrides are read from the authoritative /stat/device list (the /rest/device
 // GET is thin on current firmware), and the result is re-read from there too.
-func (s DevicesService) UpdateConfig(ctx context.Context, id string, cfg DeviceConfig, ownedPortIdx []int) (*wire.Device, error) {
+//
+// ethernet_overrides is rebuilt the same way and sent only when an assignment
+// changes. kept lists the ports left on a WAN group because reverting them would
+// cost the gateway its primary or only WAN.
+func (s DevicesService) UpdateConfig(ctx context.Context, id string, cfg DeviceConfig, owned Owned) (dev *wire.Device, kept []int, err error) {
 	if id == "" {
-		return nil, fmt.Errorf("UpdateConfig: missing id")
+		return nil, nil, fmt.Errorf("UpdateConfig: missing id")
 	}
 	overlay := map[string]any{}
 	if cfg.Name != "" {
@@ -213,50 +224,74 @@ func (s DevicesService) UpdateConfig(ctx context.Context, id string, cfg DeviceC
 		overlay["mgmt_network_id"] = cfg.MgmtNetworkID
 	}
 
+	overrides := cfg.PortOverrides != nil || len(owned.PortOverrides) > 0
+	groups := len(cfg.PortNetworkGroups) > 0 || len(owned.PortNetworkGroups) > 0
+	var raw map[string]json.RawMessage
+	if overrides || groups {
+		if raw, err = s.rawDevice(ctx, id); err != nil {
+			return nil, nil, err
+		}
+	}
 	// Only rebuild port_overrides when Terraform manages at least one port (or is
 	// clearing the last one). Otherwise leave the array entirely untouched.
-	if cfg.PortOverrides != nil || len(ownedPortIdx) > 0 {
-		existing, err := s.portOverridesRaw(ctx, id)
+	if overrides {
+		existing, err := portOverridesRaw(raw)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		merged, err := mergePortOverrides(existing, cfg.PortOverrides, ownedPortIdx)
+		merged, err := mergePortOverrides(existing, cfg.PortOverrides, owned.PortOverrides)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		overlay["port_overrides"] = merged
 	}
+	if groups {
+		merged, k, err := mergeEthernetOverrides(raw, cfg.PortNetworkGroups, owned.PortNetworkGroups)
+		if err != nil {
+			return nil, nil, err
+		}
+		kept = k
+		if merged != nil {
+			overlay["ethernet_overrides"] = merged
+		}
+	}
 
-	if _, err := legacyData[wire.Device](ctx, s.core, http.MethodPut, s.core.legacyPath("rest/device/"+id), overlay); err != nil {
-		return nil, err
+	if len(overlay) > 0 {
+		if _, err := legacyData[wire.Device](ctx, s.core, http.MethodPut, s.core.legacyPath("rest/device/"+id), overlay); err != nil {
+			return nil, nil, err
+		}
 	}
 	// Re-read from the authoritative /stat/device list rather than trusting the
 	// PUT echo (firmware-dependent, may omit port_overrides).
-	return s.Get(ctx, id)
+	dev, err = s.Get(ctx, id)
+	return dev, kept, err
 }
 
-// portOverridesRaw returns the device's current port_overrides as raw field maps
-// (keyed positionally) from the authoritative /stat/device list, so the merge can
-// preserve keys the provider doesn't model.
-func (s DevicesService) portOverridesRaw(ctx context.Context, id string) ([]map[string]json.RawMessage, error) {
+// rawDevice returns the device document from the authoritative /stat/device list
+// as raw fields, so the array merges keep keys the provider doesn't model.
+func (s DevicesService) rawDevice(ctx context.Context, id string) (map[string]json.RawMessage, error) {
 	raws, err := legacyData[map[string]json.RawMessage](ctx, s.core, http.MethodGet, s.core.legacyPath("stat/device"), nil)
 	if err != nil {
 		return nil, err
 	}
 	for _, raw := range raws {
 		if idEq(raw["_id"], id) {
-			po, ok := raw["port_overrides"]
-			if !ok || len(po) == 0 {
-				return nil, nil
-			}
-			var arr []map[string]json.RawMessage
-			if err := json.Unmarshal(po, &arr); err != nil {
-				return nil, fmt.Errorf("decode port_overrides for %s: %w", id, err)
-			}
-			return arr, nil
+			return raw, nil
 		}
 	}
 	return nil, ErrNotFound
+}
+
+func portOverridesRaw(raw map[string]json.RawMessage) ([]map[string]json.RawMessage, error) {
+	po := raw["port_overrides"]
+	if len(po) == 0 {
+		return nil, nil
+	}
+	var arr []map[string]json.RawMessage
+	if err := json.Unmarshal(po, &arr); err != nil {
+		return nil, fmt.Errorf("decode port_overrides: %w", err)
+	}
+	return arr, nil
 }
 
 // mergePortOverrides rebuilds the port_overrides array. existing is the

@@ -4,7 +4,7 @@ Terraform can't create a UniFi switch or access point. It can only adopt hardwar
 
 | Object | Create | Destroy |
 |--------|--------|---------|
-| `unifi_network_device` resource | Adopts the device if it's pending, then applies config | Reverts the managed port overrides; forgets the device only with `forget_on_destroy = true` |
+| `unifi_network_device` resource | Adopts the device if it's pending, then applies config | Reverts the managed ports; forgets the device only with `forget_on_destroy = true` |
 | `unifi_network_device` data source | Read-only lookup by `mac` or `id` | n/a |
 
 The full attribute reference is generated from the schema: [resource](resources/network_device.md), [data source](data-sources/network_device.md). The bring-up runbook is in [flows.md](flows.md#configure-a-new-device). Worked examples: [`examples/network/device.tf`](../examples/network/device.tf) and [`examples/network/port-profile.tf`](../examples/network/port-profile.tf).
@@ -45,7 +45,7 @@ Sends a sparse write of the owned fields (see [How writes work](#how-writes-work
 
 ### Destroy
 
-By default, destroy drops the managed port overrides and removes the device from state. The device stays adopted, and `name`, the LED settings, and `mgmt_network_id` keep their last applied values. With `forget_on_destroy = true`, destroy forgets the device instead; guard that with `lifecycle { prevent_destroy = true }`.
+By default, destroy drops the managed port overrides, returns managed gateway ports to `LAN`, and removes the device from state. The device stays adopted, and `name`, the LED settings, and `mgmt_network_id` keep their last applied values. With `forget_on_destroy = true`, destroy forgets the device instead; guard that with `lifecycle { prevent_destroy = true }`.
 
 ### Data source
 
@@ -55,7 +55,7 @@ Adopt, forget, the `state` codes, and the `poe_mode` values are not yet verified
 
 ## Owned fields
 
-The resource owns these top-level fields: `name`, `led_override`, `led_override_color`, `led_override_color_brightness`, `mgmt_network_id`, and `port_overrides`. The controller keeps everything else on the device document, such as `radio_table` and `config_network`, as is.
+The resource owns these top-level fields: `name`, `led_override`, `led_override_color`, `led_override_color_brightness`, `mgmt_network_id`, `port_overrides`, and `port_network_groups` (the document's `ethernet_overrides`). The controller keeps everything else on the device document, such as `radio_table` and `config_network`, as is.
 
 ## Port overrides
 
@@ -112,6 +112,32 @@ Use inline fields for a one-off port and a profile when several ports share a po
 
 A standalone port profile stores `forward` as written. The controller derives it only when the profile is bound to a device port.
 
+## Gateway ports: WAN or LAN
+
+On a gateway, `port_network_groups` sets the network group each port serves, keyed by physical port number:
+
+```hcl
+resource "unifi_network_device" "gateway" {
+  mac = "00:00:5e:00:53:01"
+
+  port_network_groups = {
+    "3" = "WAN2"
+  }
+}
+```
+
+The values are the controller's names. `WAN` is the primary WAN, then `WAN2` to `WAN9`; `LAN` is the default for the other ports. The WAN's own settings (DHCP, PPPoE, enabled or not) are a separate object, [`unifi_network_wan`](resources/network_wan.md), whose `network_group` uses the same names. Assigning a port writes only the device, not that object. The port stops being a LAN port even if the WAN is disabled.
+
+- Ports you don't list keep their group.
+- A WAN belongs to one port. Planning fails if another port, listed or not, already serves it.
+- At least one port must serve `WAN`. To move it, change both ports together: `{ "3" = "WAN", "5" = "LAN" }`.
+- A port you remove from config, or destroy, returns to `LAN`. The exception is the port serving `WAN`, or the only WAN port: it is left as it is, with a warning, because reverting it would cut the internet connection.
+- Import leaves the attribute unset, because every gateway port has a group and claiming them all would revert the ones you don't list. If the config already lists a port, the first plan after import adds the attribute, and applying it changes nothing on the gateway.
+
+The controller removes the port profile and `forward` from the `port_overrides` entry of a WAN port, so `port_profile_id` and `disabled = true` on that port are plan errors. `name` and `native_network_id` are stored and can stay, though a native network has no effect on a WAN port.
+
+If the port was disabled before it became a WAN, the controller can keep it disabled. Enable it first.
+
 ## `mgmt_network_id`: the device's own management VLAN
 
 `mgmt_network_id` is the network a switch or AP uses for its own control-plane traffic: inform, adoption, and telemetry. The device 802.1Q-tags that traffic with the network's VLAN, so it reaches the controller and gets its management IP on that subnet. The provider writes it to the device document's `mgmt_network_id` key as a network `_id`. It is separate from `config_network`, the device's IP mode (DHCP or static), which the provider doesn't model.
@@ -139,7 +165,7 @@ The same applies when you change `mgmt_network_id`: every port between the devic
 
 The device write is a sparse `PUT /rest/device/<id>`. The legacy `/rest` PUT shallow-merges on the server, so the provider sends only the owned top-level keys it has values for, and the controller keeps the rest.
 
-`port_overrides` is the exception. It is a JSON array, and the controller replaces arrays wholesale. When ports are managed, the provider reads the current array from `/stat/device`, overlays the declared ports, keeps unmodeled per-port keys as raw JSON, and sends the merged array.
+`port_overrides` and `ethernet_overrides` are the exceptions. They are JSON arrays, and the controller replaces arrays wholesale. When ports are managed, the provider reads the current array from `/stat/device`, overlays the declared ports, keeps unmodeled per-port keys as raw JSON, and sends the merged array. `ethernet_overrides` is sent only when a port's group changes.
 
 There is no locking. Two `unifi_network_device` resources for the same MAC, or a UI edit during an apply, are last-write-wins on the port array. Keep one resource per device.
 

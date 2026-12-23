@@ -2,6 +2,16 @@
 
 Dated entries, newest first. Add yours under today's date in the PR that makes the change. Versions come from git, not this file: every push to `main` releases a patch, and a `next → main` merge commit releases a minor ([`docs/releasing.md`](docs/releasing.md)). Each GitHub Release lists its commits. Sections tagged `[vX.Y.Z]` predate the date-based convention.
 
+## 2026-12-23
+
+### Added
+
+- **`unifi_network_device`** takes `port_network_groups`, which sets the WAN or LAN a gateway port serves: `{ "3" = "WAN2" }` makes port 3 the second WAN. It writes the device's `ethernet_overrides` array by GET, overlay and PUT, so other ports' entries go back unchanged, and it writes nothing when no assignment changes. Planning fails for a port the gateway doesn't have, a WAN another port already serves, or a change that leaves no port on the primary WAN. Removing a port returns it to `LAN`; the port serving the primary WAN, or the only one, is left alone with a warning. Writes are HIL-unverified.
+
+### Changed
+
+- Destroying a `unifi_network_device` no longer sends an empty PUT when there is nothing to revert.
+
 ## 2026-11-27
 
 ### Added
