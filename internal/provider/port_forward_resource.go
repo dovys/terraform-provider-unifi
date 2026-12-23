@@ -59,11 +59,7 @@ func (r *portForwardResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Required:            true,
 				MarkdownDescription: "Rule name.",
 			},
-			"enabled": schema.BoolAttribute{
-				Optional:            true,
-				Computed:            true,
-				MarkdownDescription: "Whether the rule is active. Defaults to `true`.",
-			},
+			"enabled": trueBool("Whether the rule is active. Defaults to `true`."),
 			"interface": schema.StringAttribute{
 				Optional:            true,
 				Computed:            true,

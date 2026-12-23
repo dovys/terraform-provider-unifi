@@ -76,6 +76,7 @@ func TestAccTrafficRuleResource(t *testing.T) {
 					resource.TestCheckResourceAttr("unifi_network_traffic_rule.test", "action", "BLOCK"),
 					resource.TestCheckResourceAttr("unifi_network_traffic_rule.test", "domains.#", "1"),
 					resource.TestCheckResourceAttrSet("unifi_network_traffic_rule.test", "id"),
+					resource.TestCheckResourceAttr("unifi_network_traffic_rule.test", "enabled", "true"), // omitted in config
 				),
 			},
 			{

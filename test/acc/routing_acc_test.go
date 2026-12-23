@@ -65,6 +65,7 @@ func TestAccStaticRouteResource(t *testing.T) {
 					resource.TestCheckResourceAttr("unifi_network_static_route.test", "network", "203.0.113.0/24"),
 					resource.TestCheckResourceAttr("unifi_network_static_route.test", "distance", "1"),
 					resource.TestCheckResourceAttrSet("unifi_network_static_route.test", "id"),
+					resource.TestCheckResourceAttr("unifi_network_static_route.test", "enabled", "true"), // omitted in config
 				),
 			},
 			{
@@ -108,6 +109,7 @@ func TestAccPortForwardResource(t *testing.T) {
 					resource.TestCheckResourceAttr("unifi_network_port_forward.test", "name", name),
 					resource.TestCheckResourceAttr("unifi_network_port_forward.test", "forward_ip", "192.0.2.10"),
 					resource.TestCheckResourceAttrSet("unifi_network_port_forward.test", "id"),
+					resource.TestCheckResourceAttr("unifi_network_port_forward.test", "enabled", "true"), // omitted in config
 				),
 			},
 			{
