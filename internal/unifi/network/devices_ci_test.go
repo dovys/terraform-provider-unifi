@@ -107,13 +107,13 @@ func TestUpdateConfig_PortOverrideMerge(t *testing.T) {
 		{"port_idx":2,"name":"uplink","setting_preference":"auto"},
 		{"port_idx":3,"poe_mode":"auto","setting_preference":"auto"}
 	]}]}`
-	// Flow: GET /stat (portOverridesRaw) → PUT /rest/device/d1 → GET /stat (re-read).
+	// Flow: GET /stat (rawDevice) → PUT /rest/device/d1 → GET /stat (re-read).
 	f := fakeQueue(stat, `{"meta":{"rc":"ok"},"data":[{"_id":"d1"}]}`, stat)
 
 	// Manage port 1 (set its name; keep its other keys); port 2 was managed last
 	// cycle but is dropped from desired → reverted; port 3 is unmanaged → preserved.
 	cfg := DeviceConfig{Name: "core-switch", PortOverrides: []PortOverride{{PortIdx: 1, Name: "wan-handoff"}}}
-	if _, err := newTestClient(f).Devices().UpdateConfig(context.Background(), "d1", cfg, []int{1, 2}); err != nil {
+	if _, _, err := newTestClient(f).Devices().UpdateConfig(context.Background(), "d1", cfg, Owned{PortOverrides: []int{1, 2}}); err != nil {
 		t.Fatalf("UpdateConfig: %v", err)
 	}
 
@@ -153,7 +153,7 @@ func TestUpdateConfig_NoPortsLeavesArrayUntouched(t *testing.T) {
 	// Scalar-only update: no port management → no pre-PUT /stat fetch, and
 	// port_overrides is never sent.
 	f := fakeQueue(`{"meta":{"rc":"ok"},"data":[{"_id":"d1"}]}`, `{"meta":{"rc":"ok"},"data":[{"_id":"d1","led_override":"off"}]}`)
-	if _, err := newTestClient(f).Devices().UpdateConfig(context.Background(), "d1", DeviceConfig{LEDOverride: "off"}, nil); err != nil {
+	if _, _, err := newTestClient(f).Devices().UpdateConfig(context.Background(), "d1", DeviceConfig{LEDOverride: "off"}, Owned{}); err != nil {
 		t.Fatalf("UpdateConfig: %v", err)
 	}
 	// A scalar-only update skips the port-table prefetch, so the first wire body
@@ -224,7 +224,7 @@ func TestUpdateConfig_PortDisableDerivesBlockAllEmptyNative(t *testing.T) {
 
 	disable := true
 	cfg := DeviceConfig{PortOverrides: []PortOverride{{PortIdx: 5, Disabled: &disable}}}
-	if _, err := newTestClient(f).Devices().UpdateConfig(context.Background(), "d1", cfg, []int{5}); err != nil {
+	if _, _, err := newTestClient(f).Devices().UpdateConfig(context.Background(), "d1", cfg, Owned{PortOverrides: []int{5}}); err != nil {
 		t.Fatalf("UpdateConfig: %v", err)
 	}
 

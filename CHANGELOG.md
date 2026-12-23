@@ -4,6 +4,14 @@ Dated entries, newest first. Add yours under today's date in the PR that makes t
 
 ## 2026-12-23
 
+### Added
+
+- **`unifi_network_device`** takes `port_network_groups`, which sets the WAN or LAN a gateway port serves: `{ "3" = "WAN2" }` makes port 3 the second WAN. It writes the device's `ethernet_overrides` array by GET, overlay and PUT, so other ports' entries go back unchanged, and it writes nothing when no assignment changes. Planning fails for a port the gateway doesn't have, a WAN another port already serves, or a change that leaves no port on the primary WAN. Removing a port returns it to `LAN`; the port serving the primary WAN, or the only one, is left alone with a warning. Writes are HIL-unverified.
+
+### Changed
+
+- Destroying a `unifi_network_device` no longer sends an empty PUT when there is nothing to revert.
+
 ### Fixed
 
 - `unifi_network_traffic_route`, `unifi_network_traffic_rule`, `unifi_network_static_route` and `unifi_network_port_forward` now create an enabled object when `enabled` is omitted, as documented. The provider left the field out of the request, and the controller treats a missing `enabled` as `false`. A config that omits `enabled` for an object that is disabled today will plan to enable it; set `enabled = false` to keep it off.

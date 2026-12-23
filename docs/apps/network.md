@@ -53,7 +53,7 @@ Import takes the controller `_id` unless noted. Objects the controller flags `at
 
 | Resource | Surface | Notes |
 |----------|:------:|-------|
-| `unifi_network_device` | L: read `stat/device`, write `rest/device/<id>`, adopt/forget `cmd/devmgr` | One resource per device, keyed by MAC. Adopts a pending device, then manages `name`, `led_override` (+ color and brightness), `mgmt_network_id` and `port_overrides`. Exposes `model`, `type`, `version`, `ip`, `state`, `adopted`. No other device field is written. Import by MAC or `_id`. |
+| `unifi_network_device` | L: read `stat/device`, write `rest/device/<id>`, adopt/forget `cmd/devmgr` | One resource per device, keyed by MAC. Adopts a pending device, then manages `name`, `led_override` (+ color and brightness), `mgmt_network_id`, `port_overrides` and, on gateways, `port_network_groups` (which WAN or LAN a port serves). Exposes `model`, `type`, `version`, `ip`, `state`, `adopted`. No other device field is written. Import by MAC or `_id`. |
 | `unifi_network_port_profile` | L `rest/portconf` | Reusable port config, bound through `port_overrides[*].port_profile_id`. |
 
 The device lifecycle, the `port_overrides` merge, and the per-port VLAN rules are in [../devices-and-ports.md](../devices-and-ports.md).
@@ -119,7 +119,7 @@ Gaps:
 
 | Resource | Gap |
 |----------|-----|
-| `unifi_network_device` | No Tier-2 test. Adopt, forget, config PUT and `port_overrides` writes are unverified on hardware. |
+| `unifi_network_device` | No Tier-2 test. Adopt, forget, config PUT, `port_overrides` and `port_network_groups` writes are unverified on hardware. |
 | `unifi_network_client_ap_lock` | No Tier-2 test (the Docker controller has no AP). Live write pending. |
 | `unifi_network_wlan_group` | No Tier-2 test. |
 | `unifi_network_traffic_route` | Tier-2 test skipped: needs a VPN or WAN egress network the Docker controller lacks. |

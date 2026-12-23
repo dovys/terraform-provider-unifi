@@ -25,6 +25,7 @@ var (
 	_ resource.Resource                   = (*deviceResource)(nil)
 	_ resource.ResourceWithConfigure      = (*deviceResource)(nil)
 	_ resource.ResourceWithImportState    = (*deviceResource)(nil)
+	_ resource.ResourceWithModifyPlan     = (*deviceResource)(nil)
 	_ resource.ResourceWithValidateConfig = (*deviceResource)(nil)
 )
 
@@ -44,8 +45,9 @@ type deviceResourceModel struct {
 	LEDOverrideColorBrightness types.Int64  `tfsdk:"led_override_color_brightness"`
 	MgmtNetworkID              types.String `tfsdk:"mgmt_network_id"`
 
-	PortOverrides   types.Map  `tfsdk:"port_overrides"` // map[port number] => override object
-	ForgetOnDestroy types.Bool `tfsdk:"forget_on_destroy"`
+	PortOverrides     types.Map  `tfsdk:"port_overrides"`      // map[port number] => override object
+	PortNetworkGroups types.Map  `tfsdk:"port_network_groups"` // map[port number] => network group
+	ForgetOnDestroy   types.Bool `tfsdk:"forget_on_destroy"`
 
 	// Computed telemetry.
 	Model   types.String `tfsdk:"model"`
@@ -63,9 +65,9 @@ func (r *deviceResource) Metadata(_ context.Context, req resource.MetadataReques
 func (r *deviceResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A UniFi network device (access point, switch, or gateway) identified by MAC. The single " +
-			"resource adopts the device if it's pending, then manages its config (name, LED, management network, and " +
-			"per-port `port_overrides`) and exposes read-only telemetry. By default `terraform destroy` reverts the " +
-			"Terraform-managed port overrides and drops the device from state; set `forget_on_destroy = true` to instead " +
+			"resource adopts the device if it's pending, then manages its config (name, LED, management network, " +
+			"per-port `port_overrides`, and which WAN or LAN a gateway port serves) and exposes read-only telemetry. By " +
+			"default `terraform destroy` reverts the Terraform-managed ports and drops the device from state; set `forget_on_destroy = true` to instead " +
 			"forget (unadopt) the device. **Adoption and config-write are HIL-unverified — see the provider TODO.**",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -118,10 +120,11 @@ func (r *deviceResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 					"keep the ports you want to manage in config (dropping one reverts it, as does `terraform destroy`).",
 				NestedObject: schema.NestedAttributeObject{Attributes: portOverrideSchemaAttrs(false)},
 			},
+			"port_network_groups": portNetworkGroupsAttribute(),
 			"forget_on_destroy": schema.BoolAttribute{
 				Optional: true,
 				MarkdownDescription: "When `true`, `terraform destroy` forgets (unadopts) the device instead of just " +
-					"reverting the managed port overrides. Defaults to `false`. Guard production devices with `prevent_destroy`.",
+					"reverting the managed ports. Defaults to `false`. Guard production devices with `prevent_destroy`.",
 			},
 
 			"model":   schema.StringAttribute{Computed: true, MarkdownDescription: "Hardware model code."},
@@ -141,11 +144,14 @@ func (r *deviceResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 func (r *deviceResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var m deviceResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &m)...)
-	if resp.Diagnostics.HasError() || m.PortOverrides.IsNull() || m.PortOverrides.IsUnknown() {
+	if resp.Diagnostics.HasError() {
 		return
 	}
 	overrides := map[string]portOverrideObject{}
-	resp.Diagnostics.Append(m.PortOverrides.ElementsAs(ctx, &overrides, false)...)
+	if !m.PortOverrides.IsNull() && !m.PortOverrides.IsUnknown() {
+		resp.Diagnostics.Append(m.PortOverrides.ElementsAs(ctx, &overrides, false)...)
+	}
+	validatePortNetworkGroups(m.PortNetworkGroups, overrides, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -214,7 +220,7 @@ func (r *deviceResource) Create(ctx context.Context, req resource.CreateRequest,
 		}
 	}
 
-	r.applyConfig(ctx, &plan, deref(dev.UnderscoreId), nil, &resp.Diagnostics)
+	r.applyConfig(ctx, &plan, deref(dev.UnderscoreId), network.Owned{}, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -250,6 +256,7 @@ func (r *deviceResource) Read(ctx context.Context, req resource.ReadRequest, res
 	// the controller's other ports into state. nil fallback: a tracked port the
 	// controller lost is dropped (drift the next plan reconciles).
 	state.fromDevice(ctx, dev, portKeys(ctx, state.PortOverrides, &resp.Diagnostics), nil, &resp.Diagnostics)
+	r.readPortNetworkGroups(ctx, &state, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -262,8 +269,7 @@ func (r *deviceResource) Update(ctx context.Context, req resource.UpdateRequest,
 	}
 	// Ports owned this cycle = config ∪ prior state, so a port dropped from config
 	// gets reverted rather than orphaned.
-	priorKeys := portKeys(ctx, state.PortOverrides, &resp.Diagnostics)
-	r.applyConfig(ctx, &plan, state.ID.ValueString(), priorKeys, &resp.Diagnostics)
+	r.applyConfig(ctx, &plan, state.ID.ValueString(), ownedPorts(ctx, &state, &resp.Diagnostics), &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -282,16 +288,21 @@ func (r *deviceResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		}
 		return
 	}
-	// Revert the Terraform-managed port overrides (drop them); leave telemetry and
+	// Revert the Terraform-managed ports; leave telemetry and
 	// scalar overrides as last-applied. No-op when no ports were managed.
-	priorKeys := portKeys(ctx, state.PortOverrides, &resp.Diagnostics)
-	if len(priorKeys) == 0 {
+	owned := ownedPorts(ctx, &state, &resp.Diagnostics)
+	if len(owned.PortOverrides) == 0 && len(owned.PortNetworkGroups) == 0 {
 		return
 	}
-	// Empty config + the prior owned ports → the merge drops them (reverts).
-	if _, err := r.net.Devices().UpdateConfig(ctx, state.ID.ValueString(), network.DeviceConfig{}, priorKeys); err != nil && !isNotFoundErr(err) {
-		resp.Diagnostics.AddError("Failed to revert device port overrides", err.Error())
+	// Empty config + the prior owned ports → the merges revert them.
+	_, kept, err := r.net.Devices().UpdateConfig(ctx, state.ID.ValueString(), network.DeviceConfig{}, owned)
+	if err != nil {
+		if !isNotFoundErr(err) {
+			resp.Diagnostics.AddError("Failed to revert device ports", err.Error())
+		}
+		return
 	}
+	warnKeptWAN(kept, &resp.Diagnostics)
 }
 
 func (r *deviceResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
@@ -314,6 +325,7 @@ func (r *deviceResource) ImportState(ctx context.Context, req resource.ImportSta
 	// keep the ones you want in config (dropping a port reverts it, as does
 	// destroy). MAC is null on the fresh model, so fromDevice fills it.
 	var state deviceResourceModel
+	state.PortNetworkGroups = types.MapNull(types.StringType)
 	state.fromDevice(ctx, dev, allPortKeys(dev, &resp.Diagnostics), nil, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
@@ -322,14 +334,15 @@ func (r *deviceResource) ImportState(ctx context.Context, req resource.ImportSta
 }
 
 // applyConfig pushes the plan's owned config to the device and refreshes the
-// model in place (telemetry + the planned port overrides). ownedPortIdx is the
-// prior-state port set (nil on create).
-func (r *deviceResource) applyConfig(ctx context.Context, plan *deviceResourceModel, id string, priorKeys []int, diags *diag.Diagnostics) {
+// model in place (telemetry + the planned port overrides). prior is the
+// port set owned by the prior state (empty on create).
+func (r *deviceResource) applyConfig(ctx context.Context, plan *deviceResourceModel, id string, prior network.Owned, diags *diag.Diagnostics) {
 	desired, planKeys := desiredPortOverrides(ctx, plan.PortOverrides, diags)
 	if diags.HasError() {
 		return
 	}
-	owned := unionInts(priorKeys, planKeys)
+	groups := knownPortNetworkGroups(plan.PortNetworkGroups)
+	owned := network.Owned{PortOverrides: unionInts(prior.PortOverrides, planKeys), PortNetworkGroups: prior.PortNetworkGroups}
 
 	cfg := network.DeviceConfig{
 		Name:                       strOrEmpty(plan.Name),
@@ -338,13 +351,15 @@ func (r *deviceResource) applyConfig(ctx context.Context, plan *deviceResourceMo
 		LEDOverrideColorBrightness: intPtr(plan.LEDOverrideColorBrightness),
 		MgmtNetworkID:              strOrEmpty(plan.MgmtNetworkID),
 		PortOverrides:              desired,
+		PortNetworkGroups:          groups,
 	}
 
-	updated, err := r.net.Devices().UpdateConfig(ctx, id, cfg, owned)
+	updated, kept, err := r.net.Devices().UpdateConfig(ctx, id, cfg, owned)
 	if err != nil {
 		diags.AddError("Failed to apply device config", err.Error())
 		return
 	}
+	warnKeptWAN(kept, diags)
 	plan.fromDevice(ctx, updated, planKeys, desired, diags)
 }
 

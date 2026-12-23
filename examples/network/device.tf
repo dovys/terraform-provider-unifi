@@ -52,3 +52,17 @@ resource "unifi_network_device" "garage_switch" {
   # and guard production gear with a `prevent_destroy` lifecycle block.
   forget_on_destroy = false
 }
+
+# Gateway use case: turn a LAN port into the second WAN. Ports not listed keep
+# what they serve; removing the entry returns the port to LAN.
+resource "unifi_network_device" "gateway" {
+  mac = "00:11:22:33:44:66" # the gateway's MAC
+
+  port_network_groups = {
+    "3" = "WAN2" # same name as unifi_network_wan.network_group
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
