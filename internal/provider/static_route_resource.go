@@ -57,11 +57,7 @@ func (r *staticRouteResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Required:            true,
 				MarkdownDescription: "Route name.",
 			},
-			"enabled": schema.BoolAttribute{
-				Optional:            true,
-				Computed:            true,
-				MarkdownDescription: "Whether the route is active. Defaults to `true`.",
-			},
+			"enabled": trueBool("Whether the route is active. Defaults to `true`."),
 			"network": schema.StringAttribute{
 				Required:            true,
 				MarkdownDescription: "Destination network in CIDR notation (e.g. `203.0.113.0/24`).",

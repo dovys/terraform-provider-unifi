@@ -58,11 +58,7 @@ func (r *trafficRouteResource) Schema(_ context.Context, _ resource.SchemaReques
 				MarkdownDescription: "Controller object ID (`_id`). Import key.",
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
-			"enabled": schema.BoolAttribute{
-				Optional:            true,
-				Computed:            true,
-				MarkdownDescription: "Whether the route is active. Defaults to `true`.",
-			},
+			"enabled": trueBool("Whether the route is active. Defaults to `true`."),
 			"description": schema.StringAttribute{
 				Optional:            true,
 				MarkdownDescription: "Human-readable description.",
